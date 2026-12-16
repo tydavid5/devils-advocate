@@ -1,4 +1,5 @@
 import { demoCompare } from "../../../lib/demo";
+import { MAX_IDEA_CHARACTERS, ideaTooLongMessage } from "../../../lib/limits";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,6 +12,27 @@ function jsonResponse(body, status) {
     status: status || 200,
     headers: { "Content-Type": "application/json" }
   });
+}
+
+function providerError(detail) {
+  console.error("[compare] SERV provider failure", detail);
+  return jsonResponse({
+    ok: false,
+    live: false,
+    demo: false,
+    error: "The reasoning service could not compare these ideas right now. Please try again in a moment."
+  }, 502);
+}
+
+function detailText(value) {
+  if (typeof value === "string") {
+    return value.slice(0, 2000);
+  }
+  try {
+    return JSON.stringify(value).slice(0, 2000);
+  } catch (e) {
+    return String(value).slice(0, 2000);
+  }
 }
 
 function extractJson(text) {
@@ -33,7 +55,8 @@ function rankOf(verdict) {
 function normaliseIdea(raw) {
   const parsed = raw && typeof raw === "object" ? raw : {};
   const args = Array.isArray(parsed.counterarguments) ? parsed.counterarguments : [];
-  const cleanArgs = args.slice(0, 3).map(function (a) {
+  const cleanArgs = args.slice(0, 3).map(function (rawArg) {
+    const a = rawArg && typeof rawArg === "object" ? rawArg : {};
     const strength = a.strength === "strong" || a.strength === "medium" || a.strength === "weak" ? a.strength : "medium";
     return {
       title: String(a.title || "Counterargument"),
@@ -59,7 +82,8 @@ function normaliseIdea(raw) {
   };
 }
 
-function normalise(parsed) {
+function normalise(raw) {
+  const parsed = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const ideaA = normaliseIdea(parsed.idea_a);
   const ideaB = normaliseIdea(parsed.idea_b);
   const scoreA = rankOf(ideaA.verdict) * 100 + ideaA.confidence;
@@ -82,12 +106,31 @@ export async function POST(request) {
   } catch (e) {
     body = {};
   }
-  const ideaA = String(body.idea_a || "").slice(0, 2000);
-  const ideaB = String(body.idea_b || "").slice(0, 2000);
-  const pairId = String(body.pairId || "");
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    body = {};
+  }
+  const ideaA = typeof body.idea_a === "string" ? body.idea_a : "";
+  const ideaB = typeof body.idea_b === "string" ? body.idea_b : "";
+  const pairId = typeof body.pairId === "string" ? body.pairId : "";
 
-  if (!ideaA || !ideaB) {
+  if (!ideaA.trim() || !ideaB.trim()) {
     return jsonResponse({ ok: false, error: "Type or pick both ideas first." }, 400);
+  }
+  if (ideaA.length > MAX_IDEA_CHARACTERS) {
+    return jsonResponse({
+      ok: false,
+      error: ideaTooLongMessage("Idea A", ideaA.length),
+      limit: MAX_IDEA_CHARACTERS,
+      length: ideaA.length
+    }, 413);
+  }
+  if (ideaB.length > MAX_IDEA_CHARACTERS) {
+    return jsonResponse({
+      ok: false,
+      error: ideaTooLongMessage("Idea B", ideaB.length),
+      limit: MAX_IDEA_CHARACTERS,
+      length: ideaB.length
+    }, 413);
   }
 
   const apiKey = process.env.SERV_API_KEY || "";
@@ -122,12 +165,17 @@ export async function POST(request) {
       })
     });
   } catch (e) {
-    return jsonResponse({ ok: false, live: false, demo: false, error: "SERV request failed: " + String(e && e.message ? e.message : e) }, 502);
+    return providerError(e);
   }
 
-  const rawText = await servResponse.text();
+  let rawText = "";
+  try {
+    rawText = await servResponse.text();
+  } catch (e) {
+    return providerError(e);
+  }
   if (!servResponse.ok) {
-    return jsonResponse({ ok: false, live: false, demo: false, error: "SERV API error " + servResponse.status + ": " + rawText.slice(0, 500) }, 502);
+    return providerError({ status: servResponse.status, body: rawText.slice(0, 2000) });
   }
 
   let parsedOuter = null;
@@ -137,9 +185,12 @@ export async function POST(request) {
     parsedOuter = null;
   }
   const content = parsedOuter && parsedOuter.choices && parsedOuter.choices[0] && parsedOuter.choices[0].message ? parsedOuter.choices[0].message.content : rawText;
-  const parsed = typeof content === "string" ? extractJson(content) : content;
+  const parsed = typeof content === "string" ? extractJson(content) : content && typeof content === "object" && !Array.isArray(content) ? content : null;
   if (!parsed) {
-    return jsonResponse({ ok: false, live: false, demo: false, error: "SERV returned a reply that was not JSON. Raw reply start: " + String(content).slice(0, 300) }, 502);
+    return providerError({ message: "SERV returned a reply that was not usable JSON", body: detailText(content) });
+  }
+  if (parsed.error) {
+    return providerError({ message: "SERV returned an error object", body: parsed.error });
   }
 
   return jsonResponse({

@@ -1,4 +1,5 @@
 import { demoFor } from "../../../lib/demo";
+import { MAX_IDEA_CHARACTERS, ideaTooLongMessage } from "../../../lib/limits";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,6 +12,27 @@ function jsonResponse(body, status) {
     status: status || 200,
     headers: { "Content-Type": "application/json" }
   });
+}
+
+function providerError(detail) {
+  console.error("[argue] SERV provider failure", detail);
+  return jsonResponse({
+    ok: false,
+    live: false,
+    demo: false,
+    error: "The reasoning service could not check this idea right now. Please try again in a moment."
+  }, 502);
+}
+
+function detailText(value) {
+  if (typeof value === "string") {
+    return value.slice(0, 2000);
+  }
+  try {
+    return JSON.stringify(value).slice(0, 2000);
+  } catch (e) {
+    return String(value).slice(0, 2000);
+  }
 }
 
 function extractJson(text) {
@@ -26,9 +48,11 @@ function extractJson(text) {
   }
 }
 
-function normalise(parsed) {
+function normalise(raw) {
+  const parsed = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const args = Array.isArray(parsed.counterarguments) ? parsed.counterarguments : [];
-  const cleanArgs = args.slice(0, 6).map(function (a) {
+  const cleanArgs = args.slice(0, 6).map(function (rawArg) {
+    const a = rawArg && typeof rawArg === "object" ? rawArg : {};
     const strength = a.strength === "strong" || a.strength === "medium" || a.strength === "weak" ? a.strength : "medium";
     return {
       title: String(a.title || "Counterargument"),
@@ -62,11 +86,22 @@ export async function POST(request) {
   } catch (e) {
     body = {};
   }
-  const input = String(body.input || "").slice(0, 2000);
-  const exampleId = String(body.exampleId || "");
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    body = {};
+  }
+  const input = typeof body.input === "string" ? body.input : "";
+  const exampleId = typeof body.exampleId === "string" ? body.exampleId : "";
 
-  if (!input) {
+  if (!input.trim()) {
     return jsonResponse({ ok: false, error: "Type or pick an idea first." }, 400);
+  }
+  if (input.length > MAX_IDEA_CHARACTERS) {
+    return jsonResponse({
+      ok: false,
+      error: ideaTooLongMessage("Your idea", input.length),
+      limit: MAX_IDEA_CHARACTERS,
+      length: input.length
+    }, 413);
   }
 
   const apiKey = process.env.SERV_API_KEY || "";
@@ -101,12 +136,17 @@ export async function POST(request) {
       })
     });
   } catch (e) {
-    return jsonResponse({ ok: false, live: false, demo: false, error: "SERV request failed: " + String(e && e.message ? e.message : e) }, 502);
+    return providerError(e);
   }
 
-  const rawText = await servResponse.text();
+  let rawText = "";
+  try {
+    rawText = await servResponse.text();
+  } catch (e) {
+    return providerError(e);
+  }
   if (!servResponse.ok) {
-    return jsonResponse({ ok: false, live: false, demo: false, error: "SERV API error " + servResponse.status + ": " + rawText.slice(0, 500) }, 502);
+    return providerError({ status: servResponse.status, body: rawText.slice(0, 2000) });
   }
 
   let parsedOuter = null;
@@ -116,9 +156,12 @@ export async function POST(request) {
     parsedOuter = null;
   }
   const content = parsedOuter && parsedOuter.choices && parsedOuter.choices[0] && parsedOuter.choices[0].message ? parsedOuter.choices[0].message.content : rawText;
-  const parsed = typeof content === "string" ? extractJson(content) : content;
+  const parsed = typeof content === "string" ? extractJson(content) : content && typeof content === "object" && !Array.isArray(content) ? content : null;
   if (!parsed) {
-    return jsonResponse({ ok: false, live: false, demo: false, error: "SERV returned a reply that was not JSON. Raw reply start: " + String(content).slice(0, 300) }, 502);
+    return providerError({ message: "SERV returned a reply that was not usable JSON", body: detailText(content) });
+  }
+  if (parsed.error) {
+    return providerError({ message: "SERV returned an error object", body: parsed.error });
   }
 
   return jsonResponse({
