@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { EXAMPLES, COMPARE_PAIRS } from "../lib/demo";
+import { MAX_IDEA_CHARACTERS, ideaTooLongMessage } from "../lib/limits";
 
 const PROBLEM = "Ever had an idea and nobody tells you the flaw? They just say it sounds great, it looks great, it is a banger idea. Devil's Advocate checks your idea for flaws, and tells you straight whether it actually checks out.";
 
@@ -11,6 +12,21 @@ function strengthLabel(s) {
 
 function verdictClassFor(v) {
   return v === "Strong" ? "verdictStrong" : v === "Weak" ? "verdictWeak" : "verdictShaky";
+}
+
+function CharacterCount(props) {
+  const length = props.value.length;
+  const overBy = length - MAX_IDEA_CHARACTERS;
+  return (
+    <div id={props.id} className={overBy > 0 ? "charMeta charMetaOver" : "charMeta"} aria-live="polite">
+      <span>{length.toLocaleString("en-US")} / {MAX_IDEA_CHARACTERS.toLocaleString("en-US")} characters</span>
+      {overBy > 0 ? (
+        <span>Too long by {overBy.toLocaleString("en-US")} character{overBy === 1 ? "" : "s"}. Shorten it before checking. Nothing has been cut.</span>
+      ) : length === MAX_IDEA_CHARACTERS ? (
+        <span>Limit reached. This is ready to check as written.</span>
+      ) : null}
+    </div>
+  );
 }
 
 function CompareIdea(props) {
@@ -107,6 +123,10 @@ export default function Home() {
       setError("Type or pick an idea first.");
       return;
     }
+    if (text.length > MAX_IDEA_CHARACTERS) {
+      setError(ideaTooLongMessage("Your idea", text.length));
+      return;
+    }
     runInFlight.current = true;
     setLoading(true);
     setError("");
@@ -117,14 +137,20 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ input: text, exampleId: exId })
       });
-      const body = await res.json();
-      if (!body.ok) {
-        throw new Error(body.error || "The argument call failed.");
+      let body = null;
+      try {
+        body = await res.json();
+      } catch (e) {
+        body = null;
+      }
+      if (!res.ok || !body || !body.ok) {
+        setError(body && typeof body.error === "string" ? body.error : "The argument call failed. Please try again in a moment.");
+        return;
       }
       setResult(body);
       setModeLabel(body.live ? "Live SERV Reasoning" : "Demo mode, sample reasoning, no live SERV call");
     } catch (e) {
-      setError(e.message || "The argument call failed.");
+      setError("The argument call failed. Check your connection and try again.");
     } finally {
       runInFlight.current = false;
       setLoading(false);
@@ -142,6 +168,14 @@ export default function Home() {
       setError("Type or pick both ideas first.");
       return;
     }
+    if (a.length > MAX_IDEA_CHARACTERS) {
+      setError(ideaTooLongMessage("Idea A", a.length));
+      return;
+    }
+    if (b.length > MAX_IDEA_CHARACTERS) {
+      setError(ideaTooLongMessage("Idea B", b.length));
+      return;
+    }
     compareInFlight.current = true;
     setCompareLoading(true);
     setError("");
@@ -152,14 +186,20 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ idea_a: a, idea_b: b, pairId: pairId })
       });
-      const body = await res.json();
-      if (!body.ok) {
-        throw new Error(body.error || "The comparison call failed.");
+      let body = null;
+      try {
+        body = await res.json();
+      } catch (e) {
+        body = null;
+      }
+      if (!res.ok || !body || !body.ok) {
+        setError(body && typeof body.error === "string" ? body.error : "The comparison call failed. Please try again in a moment.");
+        return;
       }
       setCompareResult(body);
       setModeLabel(body.live ? "Live SERV Reasoning" : "Demo mode, sample reasoning, no live SERV call");
     } catch (e) {
-      setError(e.message || "The comparison call failed.");
+      setError("The comparison call failed. Check your connection and try again.");
     } finally {
       compareInFlight.current = false;
       setCompareLoading(false);
@@ -170,6 +210,8 @@ export default function Home() {
   const verdictClass = data ? verdictClassFor(data.verdict) : "verdictShaky";
   const compareData = compareResult ? compareResult.data : null;
   const winnerText = compareData ? (compareData.winner === "Tie" ? "Tie" : compareData.winner === "A" ? "Winner: Idea A" : "Winner: Idea B") : "";
+  const inputTooLong = input.length > MAX_IDEA_CHARACTERS;
+  const compareTooLong = ideaA.length > MAX_IDEA_CHARACTERS || ideaB.length > MAX_IDEA_CHARACTERS;
 
   return (
     <>
@@ -215,7 +257,10 @@ export default function Home() {
                 value={input}
                 onChange={function (e) { setInput(e.target.value); setExampleId(""); }}
                 placeholder="Type your idea, plan, or argument here"
+                aria-describedby="ideaCount"
+                aria-invalid={inputTooLong}
               />
+              <CharacterCount id="ideaCount" value={input} />
               <div className="examples">
                 {EXAMPLES.map(function (ex) {
                   return (
@@ -227,7 +272,7 @@ export default function Home() {
                 })}
               </div>
               <div className="actions">
-                <button className="btn btnPrimary" onClick={run} disabled={loading}>{loading ? "Checking..." : "Check This Idea"}</button>
+                <button className="btn btnPrimary" onClick={run} disabled={loading || inputTooLong}>{loading ? "Checking..." : "Check This Idea"}</button>
                 <button className="btn btnGhost" onClick={function () { setInput(""); setExampleId(""); setResult(null); setError(""); setModeLabel(""); }}>Clear</button>
               </div>
             </>
@@ -239,14 +284,20 @@ export default function Home() {
                 value={ideaA}
                 onChange={function (e) { setIdeaA(e.target.value); setComparePairId(""); }}
                 placeholder="Type the first idea here"
+                aria-describedby="ideaACount"
+                aria-invalid={ideaA.length > MAX_IDEA_CHARACTERS}
               />
+              <CharacterCount id="ideaACount" value={ideaA} />
               <label htmlFor="ideaB" style={{ marginTop: "16px" }}>Idea B</label>
               <textarea
                 id="ideaB"
                 value={ideaB}
                 onChange={function (e) { setIdeaB(e.target.value); setComparePairId(""); }}
                 placeholder="Type the second idea here"
+                aria-describedby="ideaBCount"
+                aria-invalid={ideaB.length > MAX_IDEA_CHARACTERS}
               />
+              <CharacterCount id="ideaBCount" value={ideaB} />
               <div className="examples" style={{ gridTemplateColumns: "repeat(2, 1fr)" }}>
                 {COMPARE_PAIRS.map(function (pair) {
                   return (
@@ -258,7 +309,7 @@ export default function Home() {
                 })}
               </div>
               <div className="actions">
-                <button className="btn btnPrimary" onClick={runCompare} disabled={compareLoading}>{compareLoading ? "Comparing..." : "Compare These Ideas"}</button>
+                <button className="btn btnPrimary" onClick={runCompare} disabled={compareLoading || compareTooLong}>{compareLoading ? "Comparing..." : "Compare These Ideas"}</button>
                 <button className="btn btnGhost" onClick={function () { setIdeaA(""); setIdeaB(""); setComparePairId(""); setCompareResult(null); setError(""); setModeLabel(""); }}>Clear</button>
               </div>
             </>

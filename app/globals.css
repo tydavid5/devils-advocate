@@ -47,6 +47,9 @@ label { display: block; font-weight: 700; margin-bottom: 10px; font-size: 17px; 
 textarea { width: 100%; min-height: 120px; font-size: 18px; line-height: 1.55; padding: 16px; border: 1px solid #44403c; border-radius: 14px; font-family: inherit; resize: vertical; background: #0c0a09; color: #fafaf9; }
 textarea::placeholder { color: #78716c; }
 textarea:focus { outline: none; border-color: #dc2626; box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.2); }
+textarea[aria-invalid="true"] { border-color: #ef4444; }
+.charMeta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 8px; color: #a8a29e; font-size: 14px; font-weight: 600; line-height: 1.45; }
+.charMetaOver { color: #fca5a5; }
 
 /* Mode switch, single idea vs compare */
 .modeSwitch { display: flex; gap: 8px; background: #0c0a09; border: 1px solid #44403c; border-radius: 12px; padding: 6px; margin-bottom: 20px; }
@@ -82,7 +85,7 @@ textarea:focus { outline: none; border-color: #dc2626; box-shadow: 0 0 0 4px rgb
 .btnPrimary:active { transform: translateY(1px); }
 .btnGhost { background: transparent; color: #d6d3d1; border: 1px solid #44403c; }
 .btnGhost:hover { border-color: #a8a29e; color: #fafaf9; }
-.btn:disabled { opacity: 0.6; cursor: wait; transform: none; }
+.btn:disabled { opacity: 0.6; cursor: not-allowed; transform: none; }
 
 .notice { border-radius: 12px; padding: 14px 16px; margin-top: 16px; font-size: 16px; font-weight: 600; }
 .noticeDemo { background: rgba(217, 119, 6, 0.14); color: #fbbf24; border: 1px solid rgba(217, 119, 6, 0.45); }
