@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { EXAMPLES, COMPARE_PAIRS } from "../lib/demo";
 
 const PROBLEM = "Ever had an idea and nobody tells you the flaw? They just say it sounds great, it looks great, it is a banger idea. Devil's Advocate checks your idea for flaws, and tells you straight whether it actually checks out.";
@@ -61,6 +61,8 @@ export default function Home() {
   const [comparePairId, setComparePairId] = useState(COMPARE_PAIRS[0].id);
   const [compareLoading, setCompareLoading] = useState(false);
   const [compareResult, setCompareResult] = useState(null);
+  const runInFlight = useRef(false);
+  const compareInFlight = useRef(false);
 
   function switchMode(next) {
     setMode(next);
@@ -71,27 +73,41 @@ export default function Home() {
   }
 
   function pickExample(ex) {
+    if (runInFlight.current) {
+      return;
+    }
     setExampleId(ex.id);
     setInput(ex.question);
     setResult(null);
     setError("");
     setModeLabel("");
+    run(ex.question, ex.id);
   }
 
   function pickComparePair(pair) {
+    if (compareInFlight.current) {
+      return;
+    }
     setComparePairId(pair.id);
     setIdeaA(pair.a);
     setIdeaB(pair.b);
     setCompareResult(null);
     setError("");
     setModeLabel("");
+    runCompare(pair.a, pair.b, pair.id);
   }
 
-  async function run() {
-    if (!input.trim()) {
+  async function run(nextInput, nextExampleId) {
+    const text = typeof nextInput === "string" ? nextInput : input;
+    const exId = typeof nextExampleId === "string" ? nextExampleId : exampleId;
+    if (runInFlight.current) {
+      return;
+    }
+    if (!text.trim()) {
       setError("Type or pick an idea first.");
       return;
     }
+    runInFlight.current = true;
     setLoading(true);
     setError("");
     setResult(null);
@@ -99,7 +115,7 @@ export default function Home() {
       const res = await fetch("/api/argue", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ input: input, exampleId: exampleId })
+        body: JSON.stringify({ input: text, exampleId: exId })
       });
       const body = await res.json();
       if (!body.ok) {
@@ -109,15 +125,24 @@ export default function Home() {
       setModeLabel(body.live ? "Live SERV Reasoning" : "Demo mode, sample reasoning, no live SERV call");
     } catch (e) {
       setError(e.message || "The argument call failed.");
+    } finally {
+      runInFlight.current = false;
+      setLoading(false);
     }
-    setLoading(false);
   }
 
-  async function runCompare() {
-    if (!ideaA.trim() || !ideaB.trim()) {
+  async function runCompare(nextA, nextB, nextPairId) {
+    const a = typeof nextA === "string" ? nextA : ideaA;
+    const b = typeof nextB === "string" ? nextB : ideaB;
+    const pairId = typeof nextPairId === "string" ? nextPairId : comparePairId;
+    if (compareInFlight.current) {
+      return;
+    }
+    if (!a.trim() || !b.trim()) {
       setError("Type or pick both ideas first.");
       return;
     }
+    compareInFlight.current = true;
     setCompareLoading(true);
     setError("");
     setCompareResult(null);
@@ -125,7 +150,7 @@ export default function Home() {
       const res = await fetch("/api/compare", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ idea_a: ideaA, idea_b: ideaB, pairId: comparePairId })
+        body: JSON.stringify({ idea_a: a, idea_b: b, pairId: pairId })
       });
       const body = await res.json();
       if (!body.ok) {
@@ -135,8 +160,10 @@ export default function Home() {
       setModeLabel(body.live ? "Live SERV Reasoning" : "Demo mode, sample reasoning, no live SERV call");
     } catch (e) {
       setError(e.message || "The comparison call failed.");
+    } finally {
+      compareInFlight.current = false;
+      setCompareLoading(false);
     }
-    setCompareLoading(false);
   }
 
   const data = result ? result.data : null;
@@ -192,7 +219,7 @@ export default function Home() {
               <div className="examples">
                 {EXAMPLES.map(function (ex) {
                   return (
-                    <button key={ex.id} className={exampleId === ex.id ? "exampleBtn active" : "exampleBtn"} onClick={function () { pickExample(ex); }}>
+                    <button key={ex.id} className={exampleId === ex.id ? "exampleBtn active" : "exampleBtn"} disabled={loading} onClick={function () { pickExample(ex); }}>
                       {ex.label}: {ex.short}
                       <small>One tap, runs instantly</small>
                     </button>
@@ -223,7 +250,7 @@ export default function Home() {
               <div className="examples" style={{ gridTemplateColumns: "repeat(2, 1fr)" }}>
                 {COMPARE_PAIRS.map(function (pair) {
                   return (
-                    <button key={pair.id} className={comparePairId === pair.id ? "exampleBtn active" : "exampleBtn"} onClick={function () { pickComparePair(pair); }}>
+                    <button key={pair.id} className={comparePairId === pair.id ? "exampleBtn active" : "exampleBtn"} disabled={compareLoading} onClick={function () { pickComparePair(pair); }}>
                       {pair.label}: {pair.short}
                       <small>One tap, runs instantly</small>
                     </button>
